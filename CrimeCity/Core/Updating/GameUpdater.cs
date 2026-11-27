@@ -48,6 +48,11 @@ public sealed class GameUpdater
     private CancellationTokenSource? _download;
     private bool _discardOnStop;
 
+    /// <summary>
+    /// Velopack's own choice in DownloadUpdatesAsync, repeated so the size is known before the first byte: the deltas when there's a local package to apply them to, at most ten of them, adding up to no more than the full package; otherwise the full package.
+    /// </summary>
+    private const int MaximumDeltasBeforeFallback = 10;
+
     /// <summary>The game's updater, reading this repository's GitHub releases.</summary>
     public GameUpdater() : this(ForInstalledCopy())
     {
@@ -67,6 +72,7 @@ public sealed class GameUpdater
         }
         _manager = found.Manager;
         _downloader = found.Downloader;
+        _downloader.BytesProgress = Meter.Report;
         _downloader.DiscardPartialsOlderThan(StalePartialAge);
         _phase = UpdatePhase.Idle;
     }
@@ -84,6 +90,9 @@ public sealed class GameUpdater
 
     /// <summary>The download's progress from 0 to 100, meaningful while downloading or paused.</summary>
     public int Progress => _progress;
+
+    /// <summary>How much of the download is done, how much is left and how fast it's going. Meaningful while downloading or paused.</summary>
+    public DownloadMeter Meter { get; } = new();
 
     /// <summary>Why the last check or download failed, said in plain words.</summary>
     public string? Failure => _failure;
@@ -159,8 +168,17 @@ public sealed class GameUpdater
             _download = download = new CancellationTokenSource();
             _discardOnStop = false;
             _phase = UpdatePhase.Downloading;
+            Meter.Start(PlannedBytes(update));
         }
         _ = Task.Run(() => DownloadAsync(update, download));
+    }
+
+    private static long PlannedBytes(UpdateInfo update)
+    {
+        long deltas = update.DeltasToTarget.Sum(delta => delta.Size);
+        int count = update.DeltasToTarget.Length;
+        bool useDeltas = update.BaseRelease?.FileName is not null && count is > 0 and <= MaximumDeltasBeforeFallback && deltas <= update.TargetFullRelease.Size;
+        return useDeltas ? deltas : update.TargetFullRelease.Size;
     }
 
     private async Task DownloadAsync(UpdateInfo update, CancellationTokenSource download)

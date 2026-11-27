@@ -20,6 +20,11 @@ public sealed class ResumableDownloader(string partialDirectory, TimeSpan? stall
     /// <summary>How long a request may go without receiving a byte before it's dropped and retried. A stalled connection otherwise hangs for as long as the operating system lets it.</summary>
     private readonly TimeSpan _stallTimeout = stallTimeout ?? TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// Called with a file's URL, how many of its bytes are on disk, and its size when the server says, once when a request starts, counting what an earlier attempt or a pause left, and after every block written. On the downloading thread, so it has to be quick and thread-safe.
+    /// </summary>
+    public Action<string, long, long?>? BytesProgress { get; set; }
+
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
 
     // Windows' error codes for a full disk, in the low half of an IOException's HResult. Retrying can't help, so these fail at once.
@@ -63,7 +68,7 @@ public sealed class ResumableDownloader(string partialDirectory, TimeSpan? stall
         {
             try
             {
-                await DownloadOnce(client, url, partial, validatorFile, progress, _stallTimeout, cancelToken).ConfigureAwait(false);
+                await DownloadOnce(client, url, partial, validatorFile, progress, BytesProgress, _stallTimeout, cancelToken).ConfigureAwait(false);
                 // Moved, not copied, so the partial is gone once Velopack has the file. If Velopack then finds the checksum wrong, it deletes the file and the next try starts clean instead of resuming bad bytes.
                 File.Move(partial, targetFile, overwrite: true);
                 TryDelete(validatorFile);
@@ -87,7 +92,7 @@ public sealed class ResumableDownloader(string partialDirectory, TimeSpan? stall
     /// <summary>
     /// One request, resuming from however much of the file is already on disk. The partial's length is read fresh each time rather than carried over, so whatever the last attempt managed to write before it failed is kept.
     /// </summary>
-    private static async Task DownloadOnce(HttpClient client, string url, string partial, string validatorFile, Action<int> progress, TimeSpan stallTimeout, CancellationToken cancelToken)
+    private static async Task DownloadOnce(HttpClient client, string url, string partial, string validatorFile, Action<int> progress, Action<string, long, long?>? bytesProgress, TimeSpan stallTimeout, CancellationToken cancelToken)
     {
         long have = File.Exists(partial) ? new FileInfo(partial).Length : 0;
         string? validator = have > 0 && File.Exists(validatorFile) ? File.ReadAllText(validatorFile) : null;
@@ -127,6 +132,7 @@ public sealed class ResumableDownloader(string partialDirectory, TimeSpan? stall
             have = 0;
         }
         long? total = resuming ? response.Content.Headers.ContentRange?.Length : response.Content.Headers.ContentLength;
+        bytesProgress?.Invoke(url, have, total);
 
         // The ETag is written before any bytes, so every byte on disk has the validator it came with beside it.
         if (response.Headers.ETag is { IsWeak: false } newTag)
@@ -147,6 +153,7 @@ public sealed class ResumableDownloader(string partialDirectory, TimeSpan? stall
                     break;
                 await file.WriteAsync(buffer.AsMemory(0, read), cancelToken).ConfigureAwait(false);
                 have += read;
+                bytesProgress?.Invoke(url, have, total);
                 if (total is long size && size > 0)
                 {
                     int percent = (int)(have * 100 / size);

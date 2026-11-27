@@ -11,7 +11,7 @@ namespace CrimeCity.States;
 /// </summary>
 public sealed class UpdateMenu : State
 {
-    private enum Line { Status, Installed, Offered }
+    private enum Line { Status, Downloaded, Speed, Installed, Offered }
 
     /// <summary>The fewest milliseconds between beeps, so a fast download that moves several percent a frame doesn't buzz.</summary>
     private const long MinimumBeepGapMs = 120;
@@ -111,9 +111,12 @@ public sealed class UpdateMenu : State
         return -1;
     }
 
+    // While downloading, how much is done and how fast; while paused, how much is done. Each line is read live, like the status.
     private Line[] LinesFor(UpdatePhase phase) => phase switch
     {
         UpdatePhase.NotInstalled => [Line.Status],
+        UpdatePhase.Downloading => [Line.Status, Line.Downloaded, Line.Speed, Line.Installed, Line.Offered],
+        UpdatePhase.Paused => [Line.Status, Line.Downloaded, Line.Installed, Line.Offered],
         _ when _updater.AvailableVersion is not null => [Line.Status, Line.Installed, Line.Offered],
         _ => [Line.Status, Line.Installed],
     };
@@ -121,9 +124,35 @@ public sealed class UpdateMenu : State
     private string Describe(Line line) => line switch
     {
         Line.Status => StatusText(),
+        Line.Downloaded => $"{Size(_updater.Meter.ReceivedBytes)} of {Size(_updater.Meter.TotalBytes)} downloaded, {Size(_updater.Meter.RemainingBytes)} left.",
+        Line.Speed => SpeedText(),
         Line.Installed => $"Installed version {_updater.CurrentVersion}",
         _ => $"New version {_updater.AvailableVersion}",
     };
+
+    private string SpeedText() => _updater.Meter.BytesPerSecond switch
+    {
+        null => "Measuring the speed.",
+        < 1 => "No data arriving.",
+        double speed when _updater.Meter.TimeLeft is TimeSpan left => $"{Size((long)speed)} a second, about {Duration(left)} left.",
+        double speed => $"{Size((long)speed)} a second.",
+    };
+
+    // Sizes and times in words, since a screen reader spells out abbreviations such as MB letter by letter.
+    private static string Size(long bytes) => bytes switch
+    {
+        < 1024 * 1024 => Count((int)Math.Max(1, Math.Round(bytes / 1024.0)), "kilobyte"),
+        _ => $"{bytes / (1024.0 * 1024.0):0.0} megabytes",
+    };
+
+    private static string Duration(TimeSpan time) => time.TotalSeconds switch
+    {
+        < 60 => Count(Math.Max(1, (int)Math.Round(time.TotalSeconds)), "second"),
+        < 3600 => $"{Count((int)time.TotalMinutes, "minute")} {Count(time.Seconds, "second")}",
+        _ => $"{Count((int)time.TotalHours, "hour")} {Count(time.Minutes, "minute")}",
+    };
+
+    private static string Count(int count, string unit) => count == 1 ? $"1 {unit}" : $"{count} {unit}s";
 
     private string StatusText() => _updater.Phase switch
     {
