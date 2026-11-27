@@ -8,7 +8,9 @@
 
     It refuses to release uncommitted work, so every release is a commit you can go back to. It pushes the current branch, builds a self-contained copy that needs nothing installed, packages it against the previous release so installed copies download only what changed, and uploads it as a published release tagged with the version.
 
-    Each release uploads its full package, which Velopack needs to see an update at all, and its delta. The previous full package, which the delta is worked out against, comes from a local cache when it's still the file GitHub has, so nothing is downloaded. The downloads for new players, the installer and the portable zip, are only built for the first release or with -Downloads, since an older one installs or unzips its version and the game then updates itself.
+    Each release uploads its full package, which Velopack needs to see an update at all, and its delta. The previous full package, which the delta is worked out against, comes from a local cache when it's still the file GitHub has, so nothing is downloaded. The downloads for new players, the installer and the portable zip, are only built for the first release or when asked for with -Installer, -Portable or -Downloads, since an older one installs or unzips its version and the game then updates itself.
+
+    -RollbackTo puts players back on an older version by publishing that version's build as the next version, so it reaches them as an ordinary update and later releases carry on from it. Version numbers only ever go up: reusing one could let a player reinstall the build they already had from their own disk.
 
     The repository address is read from GameUpdater.cs, so the game and this script can't point at different places.
 
@@ -24,8 +26,23 @@
 .PARAMETER KeepWork
     Leaves the work folder in place after a real release, instead of deleting it to free the space.
 
+.PARAMETER Installer
+    Also uploads the installer for new players, about as big as the full package.
+
+.PARAMETER Portable
+    Also uploads the portable zip for new players, which runs from any folder it's unzipped to, about as big as the full package.
+
 .PARAMETER Downloads
-    Also builds and uploads the downloads for new players: the installer, and the portable zip that runs from any folder it's unzipped to. Each is about as big as the full package. Worth it before sending the links to someone new, so they get the latest version directly rather than an older one that then updates. -Installer is another name for it.
+    Both -Installer and -Portable.
+
+.PARAMETER RollbackTo
+    A released version, such as 0.1.3, to put players back on. Its build is published as the next version, with notes saying so unless -Notes gives others. Without -RestoreCode it's built from that version's tag in a temporary folder, and your code is left as it is.
+
+.PARAMETER RestoreCode
+    With -RollbackTo, also restores the game's folders, CrimeCity and CrimeCity.Shared, to that version in a new commit, which is what's released, so later work carries on from it. The release tooling and docs are left as they are, and history isn't rewritten. Not available on a dry run, since it commits.
+
+.PARAMETER NonInteractive
+    For running from the releaser window: a question the script would ask in a terminal is answered no, with what to do written out instead.
 #>
 [CmdletBinding()]
 param(
@@ -33,8 +50,12 @@ param(
     [string]$Notes = '',
     [switch]$DryRun,
     [switch]$KeepWork,
-    [Alias('Installer')]
-    [switch]$Downloads
+    [switch]$Installer,
+    [switch]$Portable,
+    [switch]$Downloads,
+    [string]$RollbackTo,
+    [switch]$RestoreCode,
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,7 +87,16 @@ function Invoke-Native {
 }
 
 function Confirm-Choice([string]$Question) {
+    if ($NonInteractive) {
+        Write-Host "$Question Answering no, since this run can't ask; run release.ps1 in a terminal to answer it."
+        return $false
+    }
     (Read-Host "$Question [y/N]") -match '^(y|yes)$'
+}
+
+# A tag such as v0.1.3 as a version, or null for one that isn't three numbers.
+function ConvertTo-Version([string]$Tag) {
+    if ($Tag -match '^v?(\d+\.\d+\.\d+)$') { [version]$Matches[1] } else { $null }
 }
 
 # Puts the cached full package of release $Tag in $Destination if it's the very file GitHub has, judged by the SHA-256 that release's feed lists for it. True if it did.
@@ -102,11 +132,17 @@ catch [System.Threading.AbandonedMutexException] {
 }
 
 Push-Location $Root
+$worktree = $null
 try {
-    # Uncommitted work would ship in a release that matches no commit, so a real release needs a clean tree.
+    if ($RestoreCode -and -not $RollbackTo) { throw '-RestoreCode goes with -RollbackTo.' }
+    if ($RestoreCode -and $DryRun) { throw "-RestoreCode commits, so it can't be part of a dry run. Dry-run the rollback without it to try the build." }
+    if ($RollbackTo -and $RollbackTo -notmatch '^\d+\.\d+\.\d+$') { throw "The version '$RollbackTo' isn't three numbers, such as 0.1.3." }
+
+    # Uncommitted work would ship in a release that matches no commit, so a real release needs a clean tree. A rollback that builds from the old version's tag doesn't use the working tree at all.
     $dirty = git status --porcelain
     if ($LASTEXITCODE -ne 0) { throw 'This folder is not a git repository.' }
-    if ($dirty -and -not $DryRun) {
+    $buildsFromTag = $RollbackTo -and -not $RestoreCode
+    if ($dirty -and -not $DryRun -and -not $buildsFromTag) {
         throw "There are uncommitted changes. Commit them first, or use -DryRun to try a build.`n$($dirty -join "`n")"
     }
 
@@ -120,27 +156,66 @@ try {
         $repoExists = $LASTEXITCODE -eq 0
     }
 
-    # The latest release, which the new one is compared against and numbered after.
+    # The latest release, which the new one's delta is worked out against, and every release, since a new version has to be above all of them.
     $latest = $null
+    $releaseList = @()
     if ($repoExists) {
         $latest = gh release view --repo $RepoName --json tagName --jq .tagName 2> $null
         if ($LASTEXITCODE -ne 0) { $latest = $null }
+        $releaseList = @(gh release list --repo $RepoName --limit 100 --json tagName,isDraft | ConvertFrom-Json)
     }
+    $highest = $releaseList | Where-Object { -not $_.isDraft } | ForEach-Object { ConvertTo-Version $_.tagName } | Where-Object { $_ } | Sort-Object -Descending | Select-Object -First 1
 
-    # The version: given, or the latest release's with its last number raised by one.
+    # The version: given, or the highest release's with its last number raised by one. Never at or below a published release, since players only move to higher numbers, and a number they've already had could be reinstalled from their own disk.
     if (-not $Version) {
-        if ($latest -match '^v?(\d+)\.(\d+)\.(\d+)$') {
-            $Version = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)"
-        }
-        else {
-            $Version = '0.1.0'
-        }
+        $Version = if ($highest) { "$($highest.Major).$($highest.Minor).$($highest.Build + 1)" } else { '0.1.0' }
     }
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "The version '$Version' isn't three numbers, such as 0.2.0." }
+    if ($highest -and [version]$Version -le $highest) { throw "The version has to be above v$highest, the highest released so far." }
     $tag = "v$Version"
-    if ($repoExists) {
-        gh release view $tag --repo $RepoName *> $null
-        if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists." }
+    # A draft under this tag is what an interrupted upload leaves behind; it's replaced. A published one is never touched.
+    $existing = $releaseList | Where-Object tagName -eq $tag
+    if ($existing -and $existing.isDraft -and -not $DryRun) {
+        Write-Host "Deleting the unfinished draft of $tag left by an interrupted upload."
+        Invoke-Native gh release delete $tag --repo $RepoName --yes
+    }
+    elseif ($existing -and -not $existing.isDraft) {
+        throw "Release $tag already exists."
+    }
+
+    # A rollback builds the old version's code, either restored into this repository in a commit, or checked out from its tag beside it, at the same depth so the relative path to Spear still works.
+    $buildProject = $Project
+    $commit = $null
+    if ($RollbackTo) {
+        $rollbackTag = "v$RollbackTo"
+        if ($repoExists) { git fetch --tags origin --quiet 2> $null }
+        $rollbackCommit = git rev-parse --verify --quiet "$rollbackTag^{commit}"
+        if ($LASTEXITCODE -ne 0 -or -not $rollbackCommit) { throw "There's no tag $rollbackTag to roll back to." }
+        if (-not $Notes) { $Notes = "Rolls back to version $RollbackTo." }
+        if ($RestoreCode) {
+            Write-Host "Restoring the game's code to $rollbackTag."
+            Invoke-Native git restore "--source=$rollbackTag" --staged --worktree -- CrimeCity CrimeCity.Shared
+            if (git status --porcelain) {
+                $message = Join-Path ([IO.Path]::GetTempPath()) 'CrimeCity-restore-message.txt'
+                Set-Content $message "The game's code is restored to version $RollbackTo, which is released as $Version.`n`nCrimeCity and CrimeCity.Shared are as they were at $rollbackTag; the release tooling and docs are unchanged." -Encoding utf8
+                Invoke-Native git commit --quiet -F $message
+                Remove-Item $message
+            }
+            else {
+                Write-Host "The game's code already matches $rollbackTag."
+            }
+        }
+        else {
+            $worktree = Join-Path (Split-Path $Root -Parent) '.CrimeCity-rollback-build'
+            if (Test-Path $worktree) {
+                git worktree remove --force $worktree 2> $null
+                Remove-Item $worktree -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Invoke-Native git worktree add --detach --quiet $worktree $rollbackTag
+            $buildProject = Join-Path $worktree 'CrimeCity\CrimeCity.csproj'
+            $commit = $rollbackCommit.Trim()
+        }
+        Write-Host "Rolling players back to $RollbackTo, released as $Version."
     }
     Write-Host "Releasing CrimeCity $Version to $RepoUrl$(if ($DryRun) { ' (dry run)' })."
 
@@ -169,7 +244,7 @@ try {
         if (-not (Get-Command vswhere.exe -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $vsInstaller 'vswhere.exe'))) {
             $env:PATH = "$vsInstaller;$env:PATH"
         }
-        Invoke-Native dotnet publish $Project -c Release -r win-x64 "-p:Version=$Version" -o $PublishDir --nologo
+        Invoke-Native dotnet publish $buildProject -c Release -r win-x64 "-p:Version=$Version" -o $PublishDir --nologo
 
         # The previous release's full package is what the new one is compared against, so installed copies download only the difference; the first release has none. It's the package this machine built last time, so the cached copy is used when it matches, and it's only fetched from GitHub when it doesn't.
         if ($latest -and -not (Copy-CachedPackage $latest $ReleasesDir)) {
@@ -181,7 +256,7 @@ try {
         $packArgs = @('vpk', 'pack', '--packId', 'CrimeCity', '--packVersion', $Version, '--packDir', $PublishDir,
             '--mainExe', 'CrimeCity.exe', '--packTitle', 'CrimeCity', '--icon', (Join-Path $ProjectDir 'Icon.ico'),
             '--outputDir', $ReleasesDir, '--runtime', 'win-x64', '--delta', 'BestSize')
-        # Someone new needs the installer or the portable zip, so the first release always has them; after that, only when asked. vpk builds both unless told to skip one, and refuses to skip both, so they're always built, a few seconds' work, and kept out of the upload afterwards when not wanted.
+        # Someone new needs the installer or the portable zip, so the first release always has both; after that, each only when asked for. vpk builds both unless told to skip one, and refuses to skip both, so they're always built, a few seconds' work, and kept out of the upload afterwards when not wanted.
         if ($Notes) {
             $notesFile = Join-Path $Work 'notes.md'
             Set-Content -Path $notesFile -Value $Notes -Encoding utf8
@@ -190,12 +265,16 @@ try {
         Write-Host 'Packaging.'
         Invoke-Native dotnet @packArgs
 
-        # vpk upload sends exactly the files listed in assets.win.json, so leaving the new-player downloads out means taking them off that list as well as deleting them.
-        if ($latest -and -not $Downloads) {
+        # vpk upload sends exactly the files listed in assets.win.json, so leaving a download out means taking it off that list as well as deleting it.
+        $leaveOut = @()
+        if ($latest -and -not ($Installer -or $Downloads)) { $leaveOut += @{ Type = 'Installer'; File = $InstallerName } }
+        if ($latest -and -not ($Portable -or $Downloads)) { $leaveOut += @{ Type = 'Portable'; File = $PortableName } }
+        if ($leaveOut) {
             $assetsFile = Join-Path $ReleasesDir 'assets.win.json'
-            $assets = @(Get-Content $assetsFile -Raw | ConvertFrom-Json | Where-Object Type -notin 'Installer', 'Portable')
+            $types = $leaveOut | ForEach-Object { $_.Type }
+            $assets = @(Get-Content $assetsFile -Raw | ConvertFrom-Json | Where-Object Type -notin $types)
             ConvertTo-Json -InputObject $assets -Compress | Set-Content $assetsFile -NoNewline -Encoding utf8
-            Remove-Item (Join-Path $ReleasesDir $InstallerName), (Join-Path $ReleasesDir $PortableName)
+            $leaveOut | ForEach-Object { Remove-Item (Join-Path $ReleasesDir $_.File) }
         }
     }
     finally {
@@ -208,17 +287,17 @@ try {
         return
     }
 
-    # The release's tag points at a commit, which has to be on GitHub first.
+    # The release's tag points at a commit, which has to be on GitHub first. A rollback built from an old tag points at that tag's commit, which already is.
     if (-not $repoExists) {
         if (-not (Confirm-Choice "$RepoName doesn't exist yet. Create it as a public repository and push this code to it?")) {
             throw 'Stopped before creating the repository.'
         }
         Invoke-Native gh repo create $RepoName --public --source $Root --remote origin --push
     }
-    else {
+    elseif (-not $commit) {
         Invoke-Native git push origin HEAD
     }
-    $commit = (git rev-parse HEAD).Trim()
+    if (-not $commit) { $commit = (git rev-parse HEAD).Trim() }
 
     Write-Host 'Uploading.'
     Push-Location $ProjectDir
@@ -245,12 +324,17 @@ try {
         Write-Host "For someone who doesn't have it yet, $($download.What):"
         Write-Host "$RepoUrl/releases/download/$($newest.tag_name)/$($download.Name)"
         if ($newest.tag_name -ne $tag) {
-            Write-Host "That's $($newest.tag_name), which updates itself when first started. -Downloads publishes newer ones."
+            Write-Host "That's $($newest.tag_name), which updates itself when first started. -Installer, -Portable or -Downloads publish newer ones."
         }
     }
 }
 finally {
     Pop-Location
+    if ($worktree -and (Test-Path $worktree)) {
+        git -C $Root worktree remove --force $worktree 2> $null
+        Remove-Item $worktree -Recurse -Force -ErrorAction SilentlyContinue
+        git -C $Root worktree prune
+    }
     $lock.ReleaseMutex()
     $lock.Dispose()
     if (-not $DryRun -and -not $KeepWork -and (Test-Path $Work)) {

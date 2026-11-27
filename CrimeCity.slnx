@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="CrimeCity.Shared/CrimeCity.Shared.csproj" />
   <Project Path="CrimeCity/CrimeCity.csproj" />
+  <Project Path="CrimeCity.Releaser/CrimeCity.Releaser.csproj" />
   <Folder Name="/Engine/">
     <Project Path="../C# games/spear/spear.csproj" />
   </Folder>

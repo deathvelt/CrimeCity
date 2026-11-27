@@ -15,7 +15,8 @@ Commits come at milestones, not after every edit, and carry no attribution trail
 - CrimeCity/: the game. Program.cs and Game1.cs start it, Core/ registers the session's services and spawns entities, Core/Updating/ checks for, downloads and installs updates, classes/ holds the player, its controller, footsteps, sound placement and map ambience, and states/ holds the main menu, the game, the update screen and the builder menu. Map files are in areas/.
 - CrimeCity.Shared/: the simulation, with no MonoGame or audio in it. Physics/ is the rigid body, colliders and the sweep, maps/ the block map, its loader and spawn placement, parser/ the map file parser, and models/ and shared data/ the entities and their templates.
 - attic/: removed systems with notes on restoring them; collision-separation came from PTSD by way of DreamscapeRPG and is still 2D.
-- release.ps1: builds, packages and publishes a release to GitHub, which installed copies update to.
+- release.ps1: builds, packages and publishes a release to GitHub, which installed copies update to, and rolls players back with -RollbackTo.
+- CrimeCity.Releaser/: a Windows Forms window over release.ps1, with the release list, the choices and the script's output.
 
 ## Docs
 
@@ -25,4 +26,4 @@ Commits come at milestones, not after every edit, and carry no attribution trail
 
 - Build with `dotnet build CrimeCity.slnx`. A running game, or a language server holding files, can lock them and fail the build with MSB3027; build into another folder or close what holds them. Builds use the JIT; releases are native AOT, so keep the build free of AOT and trimming warnings (IL2xxx and IL3xxx), which mean code a release can't compile.
 - Run with `dotnet run --project CrimeCity/CrimeCity.csproj` from anywhere; sounds/ and areas/ are copied beside the build and found there.
-- Release with `pwsh ./release.ps1`; it needs a clean tree and the GitHub CLI signed in. `-DryRun` packages without publishing.
+- Release with the releaser window, `dotnet run --project CrimeCity.Releaser`, or `pwsh ./release.ps1`; it needs a clean tree and the GitHub CLI signed in. `-DryRun` packages without publishing.
