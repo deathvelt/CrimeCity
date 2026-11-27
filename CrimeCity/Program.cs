@@ -1,5 +1,4 @@
-﻿using System.Reflection;
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using Velopack;
 using Velopack.Locators;
 
@@ -12,13 +11,9 @@ public static class Program
     {
         // First, before anything else: when the installer or updater starts the game to run a setup step, this does the step and exits. Otherwise it returns at once.
         VelopackApp.Build().Run();
+        // Native libraries that only exist in lib, such as Tolk and the NVDA controller client, are found there. Managed code needs no such help: the game is compiled ahead of time into one native exe.
         if (OperatingSystem.IsWindows())
             SetDllDirectory(Path.Combine(AppContext.BaseDirectory, "lib"));
-        AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
-        {
-            string assemblyPath = Path.Combine(AppContext.BaseDirectory, "lib", new AssemblyName(args.Name).Name + ".dll");
-            return File.Exists(assemblyPath) ? Assembly.LoadFrom(assemblyPath) : null;
-        };
         // An installed copy's own folder is replaced whole by every update, so its logs live one level up, in the install root, where they survive.
         string logs = VelopackLocator.IsCurrentSet && VelopackLocator.Current is { CurrentlyInstalledVersion: not null, RootAppDir: string root }
             ? Path.Combine(root, "logs")

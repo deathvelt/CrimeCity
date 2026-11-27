@@ -23,6 +23,6 @@ Commits come at milestones, not after every edit, and carry no attribution trail
 
 ## Build and run
 
-- Build with `dotnet build CrimeCity.slnx`. A running game, or a language server holding files, can lock them and fail the build with MSB3027; build into another folder or close what holds them.
+- Build with `dotnet build CrimeCity.slnx`. A running game, or a language server holding files, can lock them and fail the build with MSB3027; build into another folder or close what holds them. Builds use the JIT; releases are native AOT, so keep the build free of AOT and trimming warnings (IL2xxx and IL3xxx), which mean code a release can't compile.
 - Run with `dotnet run --project CrimeCity/CrimeCity.csproj` from anywhere; sounds/ and areas/ are copied beside the build and found there.
 - Release with `pwsh ./release.ps1`; it needs a clean tree and the GitHub CLI signed in. `-DryRun` packages without publishing.

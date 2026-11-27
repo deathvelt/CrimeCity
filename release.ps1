@@ -100,11 +100,12 @@ try {
         throw "There are uncommitted changes. Commit them first, or use -DryRun to try a build.`n$($dirty -join "`n")"
     }
 
-    $token = $null
+    # GitHub is read even on a dry run, which changes nothing there, so the dry run takes the same path as a release up to the push: the version, the cached package and the installer.
+    $token = gh auth token 2> $null
+    $signedIn = $LASTEXITCODE -eq 0 -and $token
+    if (-not $signedIn -and -not $DryRun) { throw 'The GitHub CLI is not signed in. Run: gh auth login' }
     $repoExists = $false
-    if (-not $DryRun) {
-        $token = gh auth token
-        if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'The GitHub CLI is not signed in. Run: gh auth login' }
+    if ($signedIn) {
         gh repo view $RepoName --json name *> $null
         $repoExists = $LASTEXITCODE -eq 0
     }
@@ -153,7 +154,12 @@ try {
     Push-Location $ProjectDir
     try {
         Invoke-Native dotnet tool restore
-        Invoke-Native dotnet publish $Project -c Release -r win-x64 --self-contained true "-p:Version=$Version" -o $PublishDir --nologo
+        # Native AOT links with Visual Studio's C++ tools, which it finds through vswhere.exe. That lives in the Visual Studio Installer folder, which isn't on the path by default.
+        $vsInstaller = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+        if (-not (Get-Command vswhere.exe -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $vsInstaller 'vswhere.exe'))) {
+            $env:PATH = "$vsInstaller;$env:PATH"
+        }
+        Invoke-Native dotnet publish $Project -c Release -r win-x64 "-p:Version=$Version" -o $PublishDir --nologo
 
         # The previous release's full package is what the new one is compared against, so installed copies download only the difference; the first release has none. It's the package this machine built last time, so the cached copy is used when it matches, and it's only fetched from GitHub when it doesn't.
         if ($latest -and -not (Copy-CachedPackage $latest $ReleasesDir)) {
@@ -165,10 +171,7 @@ try {
         $packArgs = @('vpk', 'pack', '--packId', 'CrimeCity', '--packVersion', $Version, '--packDir', $PublishDir,
             '--mainExe', 'CrimeCity.exe', '--packTitle', 'CrimeCity', '--icon', (Join-Path $ProjectDir 'Icon.ico'),
             '--outputDir', $ReleasesDir, '--noPortable', '--runtime', 'win-x64')
-        # Someone new needs an installer, so the first release always has one; after that, only when asked.
-        if ($latest -and -not $Installer) {
-            $packArgs += '--noInst'
-        }
+        # Someone new needs an installer, so the first release always has one; after that, only when asked. vpk refuses to skip the portable zip and the installer together, so it always builds the installer, a few seconds' work, and an unwanted one is kept out of the upload afterwards.
         if ($Notes) {
             $notesFile = Join-Path $Work 'notes.md'
             Set-Content -Path $notesFile -Value $Notes -Encoding utf8
@@ -176,6 +179,14 @@ try {
         }
         Write-Host 'Packaging.'
         Invoke-Native dotnet @packArgs
+
+        # vpk upload sends exactly the files listed in assets.win.json, so leaving the installer out means taking it off that list as well as deleting it.
+        if ($latest -and -not $Installer) {
+            $assetsFile = Join-Path $ReleasesDir 'assets.win.json'
+            $assets = @(Get-Content $assetsFile -Raw | ConvertFrom-Json | Where-Object Type -ne 'Installer')
+            ConvertTo-Json -InputObject $assets -Compress | Set-Content $assetsFile -NoNewline -Encoding utf8
+            Remove-Item (Join-Path $ReleasesDir $InstallerName)
+        }
     }
     finally {
         Pop-Location

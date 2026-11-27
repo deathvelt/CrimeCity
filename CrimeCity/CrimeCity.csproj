@@ -4,22 +4,31 @@
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <RollForward>Major</RollForward>
-    <!-- Published as separate files, not one exe: updates are worked out file by file, so a code change only touches the game's own DLLs, where a single file would change whole with every build and every update would be a full download. -->
-    <PublishSingleFile>false</PublishSingleFile>
+    <!-- Published with native AOT: the game and the parts of .NET it uses are compiled ahead of time into one native CrimeCity.exe, so it starts without a JIT and never stalls compiling code mid-game, and its package is half the size of a self-contained one. Builds and dotnet run still use the JIT, but the AOT and trimming analyzers run on every build, so code native AOT can't compile shows up as a warning long before a release. -->
+    <PublishAot>true</PublishAot>
+    <!-- Where native compilation has a choice between smaller and faster code, faster. -->
+    <OptimizationPreference>Speed</OptimizationPreference>
     <!-- Only English resources, so the build doesn't carry translated error messages for a dozen languages. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- The release script sets the real version; a build from the project is 0.0.0, which no release is older than. -->
     <Version>0.0.0</Version>
-    <SelfContained>true</SelfContained>
-    <PublishTrimmed>false</PublishTrimmed>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <PublishReadyToRun>false</PublishReadyToRun>
-    <TieredCompilation>true</TieredCompilation>
     <MonoGameNativePath>lib</MonoGameNativePath>
     <nullable>enable</nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <EmitCompilerGeneratedFiles>false</EmitCompilerGeneratedFiles>
   </PropertyGroup>
+  <!--
+    The .NET 10 SDK on this machine bundles runtime 10.0.11, which has CVE-2026-111497, a Brotli decoder out-of-bounds write fixed in 10.0.14. These take the AOT compiler and, for a published build, the runtime the game ships with from 10.0.15 instead.
+    The compiler pin applies to every build, since PublishAot brings the compiler's analyzers into plain builds too. The runtime pin applies only when publishing for a platform, as the release script does: a plain build runs on the installed runtime, and requiring 10.0.15 there would stop it starting.
+    Raise both with each .NET 10 patch, or remove them once the installed SDK bundles a runtime at least this new.
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <RuntimeFrameworkVersion>10.0.15</RuntimeFrameworkVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.DotNet.ILCompiler" Version="10.0.15" />
+  </ItemGroup>
+
   <PropertyGroup>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Icon.ico</ApplicationIcon>
@@ -80,16 +89,6 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
-
-  <!-- Tidies a single-file publish by moving the loose native DLLs into lib. A multi-file publish keeps the runtime's own DLLs beside the exe, where the host looks for them, so this only runs for single-file. -->
-  <Target Name="OrganizeDlls" AfterTargets="Publish" Condition="'$(PublishSingleFile)' == 'true'">
-    <ItemGroup>
-      <NativeDlls Include="$(PublishDir)*.dll" Exclude="$(PublishDir)Risk*.dll;$(PublishDir)Spear*.dll" />
-      <NativeDlls Include="$(PublishDir)lib\*.dll" />
-    </ItemGroup>
-    <MakeDir Directories="$(PublishDir)lib" />
-    <Move SourceFiles="@(NativeDlls)" DestinationFolder="$(PublishDir)lib" OverwriteReadOnlyFiles="true" />
-  </Target>
 
 
   <Target Name="RestoreDotnetTools" BeforeTargets="CollectPackageReferences">

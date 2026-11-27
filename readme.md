@@ -4,7 +4,7 @@ An audio-only game in C# on .NET 10 and MonoGame, built on the Spear framework. 
 
 ## Building and running
 
-Spear is expected at `../C# games/spear`, beside the other C# games. Build with `dotnet build CrimeCity.slnx` using the .NET 10 SDK, and run with `dotnet run --project CrimeCity/CrimeCity.csproj`. A copy run this way doesn't update itself; only copies installed from a release do.
+Spear is expected at `../C# games/spear`, beside the other C# games. Build with `dotnet build CrimeCity.slnx` using the .NET 10 SDK, and run with `dotnet run --project CrimeCity/CrimeCity.csproj`. Releases are compiled ahead of time to a native exe, which needs Visual Studio's C++ tools installed; builds and `dotnet run` don't. A copy run this way doesn't update itself; only copies installed from a release do.
 
 
 ## Releasing

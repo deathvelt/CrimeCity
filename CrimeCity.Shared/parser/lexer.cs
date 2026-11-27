@@ -36,8 +36,12 @@ public static class Lexer
         );
 
 
-    // The parser that uses System.Text.Json to deserialize the string.
+    // Read with JsonDocument rather than the reflection-based serializer, which native AOT can't compile ahead of time. Each value is the JsonElement the serializer would have produced for an object-typed value anyway, cloned so it outlives the document.
     public static readonly Parser<char, Dictionary<string, object>> JsonObject =
         Lexeme(JsonObjectString)
-            .Select(s => JsonSerializer.Deserialize<Dictionary<string, object>>(s) ?? new Dictionary<string, object>());
+            .Select(s =>
+            {
+                using JsonDocument document = JsonDocument.Parse(s);
+                return document.RootElement.EnumerateObject().ToDictionary(property => property.Name, property => (object)property.Value.Clone());
+            });
 }

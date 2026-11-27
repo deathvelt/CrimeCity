@@ -17,9 +17,10 @@ public class BuilderMenu : State
     private readonly IInput _input;
     private readonly StateManager _stateManager;
     private readonly UiContext _ui;
-    private static readonly Dictionary<string, Type> ElementMapping = new()
+    // Each element opens its form by naming its type with typeof right here, which lets native AOT see which type's fields and properties the form reads and keep them.
+    private static readonly Dictionary<string, Action<BuilderMenu>> ElementMapping = new()
     {
-        {"platform", typeof(TileRange)}
+        {"platform", menu => menu.SetupElementPanel(typeof(TileRange))}
     };
 
     public Dictionary<Type, Action<Button>> _typeToSerializer;
@@ -43,8 +44,8 @@ public class BuilderMenu : State
         mainPanel.AddWidget(
                 new Listbox<string>(_ui, "Elements", choices: ["platform"], onClick: value =>
                 {
-                    if (ElementMapping.TryGetValue(value, out Type? res))
-                        SetupElementPanel(res);
+                    if (ElementMapping.TryGetValue(value, out Action<BuilderMenu>? open))
+                        open(this);
                 })
             );
         AddPanel(mainPanel, moveTo: true);
