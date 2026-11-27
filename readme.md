@@ -11,7 +11,7 @@ Spear is expected at `../C# games/spear`, beside the other C# games. Build with 
 
 Commit what you want to ship, then run `pwsh ./release.ps1`, optionally with `-Notes "What changed."` and `-Version 0.2.0`. Left out, the version is the last release's with its last number raised by one. The script builds a self-contained copy, packages it against the previous release so installed copies download only what changed, pushes the branch and publishes the release on GitHub. `-DryRun` builds and packages without publishing, to try it out.
 
-To give the game to someone new, send them the installer link the script prints: https://github.com/deathvelt/CrimeCity/releases/latest/download/CrimeCity-win-Setup.exe. It installs for their user, with no administrator rights, and adds a desktop shortcut.
+To give the game to someone new, send them the installer link the script prints at the end. Installers are only built for the first release and when you pass `-Installer`, because each is as big as the game; an older installer still works, installing its version, which then updates itself on first start. Passing `-Installer` before inviting someone saves them that second download. The installer for their user, with no administrator rights, and adds a desktop shortcut.
 
 Installed copies check for updates when they start and download a new version in the background, saying so. The update choice in the main menu shows the progress, and can pause, resume or cancel the download, or restart into the new version once it's ready. A downloaded version also installs by itself when the game is quit.
 ## Keys

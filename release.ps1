@@ -8,6 +8,8 @@
 
     It refuses to release uncommitted work, so every release is a commit you can go back to. It pushes the current branch, builds a self-contained copy that needs nothing installed, packages it against the previous release so installed copies download only what changed, and uploads it as a published release tagged with the version.
 
+    Each release uploads its full package, which Velopack needs to see an update at all, and its delta. The previous full package, which the delta is worked out against, comes from a local cache when it's still the file GitHub has, so nothing is downloaded. The installer is only built for the first release or with -Installer, since an older installer installs its version and the game then updates itself.
+
     The repository address is read from GameUpdater.cs, so the game and this script can't point at different places.
 
 .PARAMETER Version
@@ -21,13 +23,17 @@
 
 .PARAMETER KeepWork
     Leaves the work folder in place after a real release, instead of deleting it to free the space.
+
+.PARAMETER Installer
+    Also builds and uploads a new installer, about as big as the full package. Worth it before sending the link to someone new, so they install the latest version directly rather than an older one that then updates.
 #>
 [CmdletBinding()]
 param(
     [string]$Version,
     [string]$Notes = '',
     [switch]$DryRun,
-    [switch]$KeepWork
+    [switch]$KeepWork,
+    [switch]$Installer
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,6 +45,9 @@ $Project = Join-Path $ProjectDir 'CrimeCity.csproj'
 $Work = Join-Path ([IO.Path]::GetTempPath()) 'CrimeCity-release'
 $PublishDir = Join-Path $Work 'publish'
 $ReleasesDir = Join-Path $Work 'releases'
+# The last released full package, kept so the next release doesn't download it again to compare against. Outside the repository, beside the other per-user data.
+$Cache = Join-Path $env:LOCALAPPDATA 'CrimeCity-release-cache'
+$InstallerName = 'CrimeCity-win-Setup.exe'
 # A self-contained build, its package, the installer and the previous release's package together come to a few hundred megabytes.
 $MinimumFreeBytes = 1GB
 
@@ -56,6 +65,22 @@ function Invoke-Native {
 
 function Confirm-Choice([string]$Question) {
     (Read-Host "$Question [y/N]") -match '^(y|yes)$'
+}
+
+# Puts the cached full package of release $Tag in $Destination if it's the very file GitHub has, judged by the SHA-256 that release's feed lists for it. True if it did.
+function Copy-CachedPackage([string]$Tag, [string]$Destination) {
+    $feed = gh release download $Tag --repo $RepoName --pattern 'releases.win.json' --output - 2> $null
+    if ($LASTEXITCODE -ne 0 -or -not $feed) { return $false }
+    $full = (($feed -join "`n") | ConvertFrom-Json).Assets |
+        Where-Object Type -eq 'Full' |
+        Sort-Object { [version]$_.Version } -Descending |
+        Select-Object -First 1
+    if (-not $full) { return $false }
+    $cached = Join-Path $Cache $full.FileName
+    if (-not (Test-Path $cached) -or (Get-FileHash $cached -Algorithm SHA256).Hash -ne $full.SHA256) { return $false }
+    Copy-Item $cached $Destination
+    Write-Host "Comparing against the cached $($full.FileName), which matches the one on GitHub."
+    return $true
 }
 
 # One source of truth for where updates live: the constant the game itself uses.
@@ -84,13 +109,15 @@ try {
         $repoExists = $LASTEXITCODE -eq 0
     }
 
+    # The latest release, which the new one is compared against and numbered after.
+    $latest = $null
+    if ($repoExists) {
+        $latest = gh release view --repo $RepoName --json tagName --jq .tagName 2> $null
+        if ($LASTEXITCODE -ne 0) { $latest = $null }
+    }
+
     # The version: given, or the latest release's with its last number raised by one.
     if (-not $Version) {
-        $latest = $null
-        if ($repoExists) {
-            $latest = gh release view --repo $RepoName --json tagName --jq .tagName 2> $null
-            if ($LASTEXITCODE -ne 0) { $latest = $null }
-        }
         if ($latest -match '^v?(\d+)\.(\d+)\.(\d+)$') {
             $Version = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)"
         }
@@ -128,8 +155,8 @@ try {
         Invoke-Native dotnet tool restore
         Invoke-Native dotnet publish $Project -c Release -r win-x64 --self-contained true "-p:Version=$Version" -o $PublishDir --nologo
 
-        # The previous release's full package is what the new one is compared against, so installed copies download only the difference. The first release has none.
-        if ($repoExists) {
+        # The previous release's full package is what the new one is compared against, so installed copies download only the difference; the first release has none. It's the package this machine built last time, so the cached copy is used when it matches, and it's only fetched from GitHub when it doesn't.
+        if ($latest -and -not (Copy-CachedPackage $latest $ReleasesDir)) {
             Write-Host 'Fetching the previous release to compare against.'
             & dotnet vpk download github --repoUrl $RepoUrl --token $token -o $ReleasesDir
             if ($LASTEXITCODE -ne 0) { Write-Warning 'No previous release could be fetched, so this one carries no delta and installed copies download it whole.' }
@@ -138,6 +165,10 @@ try {
         $packArgs = @('vpk', 'pack', '--packId', 'CrimeCity', '--packVersion', $Version, '--packDir', $PublishDir,
             '--mainExe', 'CrimeCity.exe', '--packTitle', 'CrimeCity', '--icon', (Join-Path $ProjectDir 'Icon.ico'),
             '--outputDir', $ReleasesDir, '--noPortable', '--runtime', 'win-x64')
+        # Someone new needs an installer, so the first release always has one; after that, only when asked.
+        if ($latest -and -not $Installer) {
+            $packArgs += '--noInst'
+        }
         if ($Notes) {
             $notesFile = Join-Path $Work 'notes.md'
             Set-Content -Path $notesFile -Value $Notes -Encoding utf8
@@ -178,9 +209,22 @@ try {
     }
     git fetch --tags origin --quiet
 
+    # This release's full package replaces the cached one, for the next release to compare against.
+    New-Item -ItemType Directory -Force -Path $Cache | Out-Null
+    Get-ChildItem $Cache -Filter *.nupkg | Remove-Item -Force
+    Move-Item (Join-Path $ReleasesDir "CrimeCity-$Version-full.nupkg") $Cache
+
     Write-Host ''
     Write-Host "Released CrimeCity $Version. Installed copies pick it up the next time they start."
-    Write-Host "For someone who doesn't have it yet: $RepoUrl/releases/latest/download/CrimeCity-win-Setup.exe"
+    # The newest release that has an installer; GitHub lists releases newest first.
+    $installerTag = gh api "repos/$RepoName/releases" --jq "[.[] | select(any(.assets[]; .name == `"$InstallerName`")) | .tag_name][0]"
+    if ($installerTag) {
+        Write-Host "For someone who doesn't have it yet, the installer:"
+        Write-Host "$RepoUrl/releases/download/$installerTag/$InstallerName"
+        if ($installerTag -ne $tag) {
+            Write-Host "It installs $installerTag, which updates itself when first started. -Installer publishes a newer one."
+        }
+    }
 }
 finally {
     Pop-Location
