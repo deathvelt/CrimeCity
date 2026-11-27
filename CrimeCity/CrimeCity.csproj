@@ -91,6 +91,16 @@
   </ItemGroup>
 
 
+  <!--
+    Players download what's published, so files the game never loads are left out of it, which halves the package. Steam Audio's four files come in through Spear, for its GraphAudio sound system; the lib folder holds what DreamscapeRPG carried: older copies of OpenAL, libsndfile, SDL2 and miniaudio, which never load because the copies beside the exe come first, and Tolk with its helpers and SoLoud, which nothing in CrimeCity calls; slib is Spear's copy of TolkDotNet, which native AOT compiles in or drops. Everything CrimeCity plays goes through Spear's OpenAL engine and speaks through Prism.
+    If CrimeCity starts using Spear's GraphAudio sound system, Steam Audio has to come back out of this list.
+  -->
+  <Target Name="LeaveOutUnusedFiles" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '(?i)^(s?lib[\\/]|phonon\.(dll|lib)$|TrueAudioNext\.dll$|GPUUtilities\.dll$)'))" />
+    </ItemGroup>
+  </Target>
+
   <Target Name="RestoreDotnetTools" BeforeTargets="CollectPackageReferences">
     <Message Text="Restoring dotnet tools (this might take a while depending on your internet speed and should only happen upon building your project for the first time, or after upgrading MonoGame, or clearing your nuget cache)" Importance="High" />
     <Exec Command="dotnet tool restore" />

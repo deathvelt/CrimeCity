@@ -93,6 +93,14 @@ if ($updaterSource -notmatch 'RepoUrl\s*=\s*"(https://github\.com/([^/"]+)/([^/"
 $RepoUrl = $Matches[1]
 $RepoName = "$($Matches[2])/$($Matches[3])"
 
+# One run at a time: every run uses the same work folder and starts by emptying it, so a second run would delete the first one's packages mid-upload. Windows releases the lock when the process ends, however it ends, and a lock left by a run that crashed counts as free.
+$lock = [System.Threading.Mutex]::new($false, 'Local\CrimeCity-release')
+try {
+    if (-not $lock.WaitOne(0)) { throw 'Another release or dry run is already running; wait for it to finish.' }
+}
+catch [System.Threading.AbandonedMutexException] {
+}
+
 Push-Location $Root
 try {
     # Uncommitted work would ship in a release that matches no commit, so a real release needs a clean tree.
@@ -172,7 +180,7 @@ try {
 
         $packArgs = @('vpk', 'pack', '--packId', 'CrimeCity', '--packVersion', $Version, '--packDir', $PublishDir,
             '--mainExe', 'CrimeCity.exe', '--packTitle', 'CrimeCity', '--icon', (Join-Path $ProjectDir 'Icon.ico'),
-            '--outputDir', $ReleasesDir, '--runtime', 'win-x64')
+            '--outputDir', $ReleasesDir, '--runtime', 'win-x64', '--delta', 'BestSize')
         # Someone new needs the installer or the portable zip, so the first release always has them; after that, only when asked. vpk builds both unless told to skip one, and refuses to skip both, so they're always built, a few seconds' work, and kept out of the upload afterwards when not wanted.
         if ($Notes) {
             $notesFile = Join-Path $Work 'notes.md'
@@ -243,6 +251,8 @@ try {
 }
 finally {
     Pop-Location
+    $lock.ReleaseMutex()
+    $lock.Dispose()
     if (-not $DryRun -and -not $KeepWork -and (Test-Path $Work)) {
         Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
     }
