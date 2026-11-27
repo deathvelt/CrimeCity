@@ -8,7 +8,7 @@
 
     It refuses to release uncommitted work, so every release is a commit you can go back to. It pushes the current branch, builds a self-contained copy that needs nothing installed, packages it against the previous release so installed copies download only what changed, and uploads it as a published release tagged with the version.
 
-    Each release uploads its full package, which Velopack needs to see an update at all, and its delta. The previous full package, which the delta is worked out against, comes from a local cache when it's still the file GitHub has, so nothing is downloaded. The installer is only built for the first release or with -Installer, since an older installer installs its version and the game then updates itself.
+    Each release uploads its full package, which Velopack needs to see an update at all, and its delta. The previous full package, which the delta is worked out against, comes from a local cache when it's still the file GitHub has, so nothing is downloaded. The downloads for new players, the installer and the portable zip, are only built for the first release or with -Downloads, since an older one installs or unzips its version and the game then updates itself.
 
     The repository address is read from GameUpdater.cs, so the game and this script can't point at different places.
 
@@ -24,8 +24,8 @@
 .PARAMETER KeepWork
     Leaves the work folder in place after a real release, instead of deleting it to free the space.
 
-.PARAMETER Installer
-    Also builds and uploads a new installer, about as big as the full package. Worth it before sending the link to someone new, so they install the latest version directly rather than an older one that then updates.
+.PARAMETER Downloads
+    Also builds and uploads the downloads for new players: the installer, and the portable zip that runs from any folder it's unzipped to. Each is about as big as the full package. Worth it before sending the links to someone new, so they get the latest version directly rather than an older one that then updates. -Installer is another name for it.
 #>
 [CmdletBinding()]
 param(
@@ -33,7 +33,8 @@ param(
     [string]$Notes = '',
     [switch]$DryRun,
     [switch]$KeepWork,
-    [switch]$Installer
+    [Alias('Installer')]
+    [switch]$Downloads
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,6 +49,7 @@ $ReleasesDir = Join-Path $Work 'releases'
 # The last released full package, kept so the next release doesn't download it again to compare against. Outside the repository, beside the other per-user data.
 $Cache = Join-Path $env:LOCALAPPDATA 'CrimeCity-release-cache'
 $InstallerName = 'CrimeCity-win-Setup.exe'
+$PortableName = 'CrimeCity-win-Portable.zip'
 # A self-contained build, its package, the installer and the previous release's package together come to a few hundred megabytes.
 $MinimumFreeBytes = 1GB
 
@@ -170,8 +172,8 @@ try {
 
         $packArgs = @('vpk', 'pack', '--packId', 'CrimeCity', '--packVersion', $Version, '--packDir', $PublishDir,
             '--mainExe', 'CrimeCity.exe', '--packTitle', 'CrimeCity', '--icon', (Join-Path $ProjectDir 'Icon.ico'),
-            '--outputDir', $ReleasesDir, '--noPortable', '--runtime', 'win-x64')
-        # Someone new needs an installer, so the first release always has one; after that, only when asked. vpk refuses to skip the portable zip and the installer together, so it always builds the installer, a few seconds' work, and an unwanted one is kept out of the upload afterwards.
+            '--outputDir', $ReleasesDir, '--runtime', 'win-x64')
+        # Someone new needs the installer or the portable zip, so the first release always has them; after that, only when asked. vpk builds both unless told to skip one, and refuses to skip both, so they're always built, a few seconds' work, and kept out of the upload afterwards when not wanted.
         if ($Notes) {
             $notesFile = Join-Path $Work 'notes.md'
             Set-Content -Path $notesFile -Value $Notes -Encoding utf8
@@ -180,12 +182,12 @@ try {
         Write-Host 'Packaging.'
         Invoke-Native dotnet @packArgs
 
-        # vpk upload sends exactly the files listed in assets.win.json, so leaving the installer out means taking it off that list as well as deleting it.
-        if ($latest -and -not $Installer) {
+        # vpk upload sends exactly the files listed in assets.win.json, so leaving the new-player downloads out means taking them off that list as well as deleting them.
+        if ($latest -and -not $Downloads) {
             $assetsFile = Join-Path $ReleasesDir 'assets.win.json'
-            $assets = @(Get-Content $assetsFile -Raw | ConvertFrom-Json | Where-Object Type -ne 'Installer')
+            $assets = @(Get-Content $assetsFile -Raw | ConvertFrom-Json | Where-Object Type -notin 'Installer', 'Portable')
             ConvertTo-Json -InputObject $assets -Compress | Set-Content $assetsFile -NoNewline -Encoding utf8
-            Remove-Item (Join-Path $ReleasesDir $InstallerName)
+            Remove-Item (Join-Path $ReleasesDir $InstallerName), (Join-Path $ReleasesDir $PortableName)
         }
     }
     finally {
@@ -227,13 +229,15 @@ try {
 
     Write-Host ''
     Write-Host "Released CrimeCity $Version. Installed copies pick it up the next time they start."
-    # The newest release that has an installer; GitHub lists releases newest first.
-    $installerTag = gh api "repos/$RepoName/releases" --jq "[.[] | select(any(.assets[]; .name == `"$InstallerName`")) | .tag_name][0]"
-    if ($installerTag) {
-        Write-Host "For someone who doesn't have it yet, the installer:"
-        Write-Host "$RepoUrl/releases/download/$installerTag/$InstallerName"
-        if ($installerTag -ne $tag) {
-            Write-Host "It installs $installerTag, which updates itself when first started. -Installer publishes a newer one."
+    # The newest release that has each download for new players; GitHub lists releases newest first. An older one still works: it installs or unzips its version, which then updates itself.
+    $releases = gh api "repos/$RepoName/releases" | ConvertFrom-Json
+    foreach ($download in @(@{ Name = $InstallerName; What = 'the installer' }, @{ Name = $PortableName; What = 'the portable zip, to unzip into any writable folder and run CrimeCity.exe from' })) {
+        $newest = $releases | Where-Object { $_.assets.name -contains $download.Name } | Select-Object -First 1
+        if (-not $newest) { continue }
+        Write-Host "For someone who doesn't have it yet, $($download.What):"
+        Write-Host "$RepoUrl/releases/download/$($newest.tag_name)/$($download.Name)"
+        if ($newest.tag_name -ne $tag) {
+            Write-Host "That's $($newest.tag_name), which updates itself when first started. -Downloads publishes newer ones."
         }
     }
 }

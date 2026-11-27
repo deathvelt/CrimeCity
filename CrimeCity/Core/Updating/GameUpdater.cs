@@ -7,7 +7,7 @@ namespace CrimeCity.Updating;
 
 public enum UpdatePhase
 {
-    /// <summary>Not an installed copy, such as a build run from the project, so there's nothing to update.</summary>
+    /// <summary>Neither installed nor unzipped from a release, such as a build run from the project, so there's nothing to update.</summary>
     NotInstalled,
     /// <summary>Installed, and no check has run yet.</summary>
     Idle,

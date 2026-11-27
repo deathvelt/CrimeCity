@@ -116,7 +116,7 @@ public sealed class UpdateMenu : State
         string current = _updater.CurrentVersion, next = _updater.AvailableVersion ?? "";
         return _updater.Phase switch
         {
-            UpdatePhase.NotInstalled => "This copy can't update itself. Updates come to copies installed from a release.",
+            UpdatePhase.NotInstalled => "This copy can't update itself. Updates come to copies installed or unzipped from a release.",
             UpdatePhase.Idle => $"You have version {current}.",
             UpdatePhase.Checking => "Checking for updates.",
             UpdatePhase.UpToDate => $"Up to date, at version {current}.",
