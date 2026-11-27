@@ -1,0 +1,10 @@
+map name = "main"
+map width = 60
+map length = 30
+map height = 10
+tile 0 60 0 30 0 0 concrete
+tile 40 55 5 25 0 0 grass
+tile 5 15 5 10 0 0 stone
+tile 20 20 0 12 1 3 concrete
+tile 20 20 18 30 1 3 concrete
+sound_source 0 0 0 0 1 2 dloop.ogg

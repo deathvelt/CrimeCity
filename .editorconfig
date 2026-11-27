@@ -1,0 +1,88 @@
+# Root of the repo — analyzer severity policy.
+# Every 'none' here is a decision with a reason, not a muted alarm. If a reason stops
+# being true, the setting should change with it.
+root = true
+
+[*.cs]
+
+# ── Silenced: library-API guidance that contradicts deliberate game hot-path style ──────────
+
+# Public fields on hot game data (RigidBody.Velocity, Transform.Position) are deliberate:
+# properties add indirection and break ref-style mutation. This is mainstream gamedev style.
+dotnet_diagnostic.CA1051.severity = none
+
+# 'Shared' collides with a Visual Basic keyword. We ship a game, not a library to VB consumers.
+dotnet_diagnostic.CA1716.severity = none
+
+# Multi-type files (SharedData.cs holding the packet structs, etc.) are our layout choice.
+dotnet_diagnostic.MA0048.severity = none
+
+# Wants Dictionary exposed as IDictionary — but foreach over the interface BOXES the struct
+# enumerator, allocating per loop. Concrete collection types on hot paths are the point.
+dotnet_diagnostic.MA0016.severity = none
+
+# Wants the (object sender, EventArgs) convention — which would force allocating an EventArgs
+# per event. Action<BaseGameEntity, DespawnAction> passes the payload allocation-free.
+dotnet_diagnostic.MA0046.severity = none
+
+# A method's length is not a defect. Splitting a loop that reads top to bottom, like the send loops in WorldStreamer, into pieces just to get under 60 lines makes it harder to follow, not easier.
+dotnet_diagnostic.MA0051.severity = none
+
+# ── Downgraded: real, but not build-breaking ─────────────────────────────────────────────────
+
+# LayoutKind.Auto lets the runtime pack out struct padding — good for internal-only structs,
+# but MemoryPack fast-paths unmanaged structs by memcpy, so a [MemoryPackable] struct's layout
+# IS the wire format. Apply per-struct with ObjectLayoutInspector evidence, never blanket.
+dotnet_diagnostic.MA0008.severity = suggestion
+
+# Redundant '= false' / '= 0' initializers emit real ctor IL that stores zero into zeroed
+# memory. Harmless; fix opportunistically.
+dotnet_diagnostic.CA1805.severity = suggestion
+
+# Public ctor on an abstract class is a promise nobody can call; 'protected' says what's true.
+dotnet_diagnostic.MA0017.severity = suggestion
+
+# String APIs without an explicit comparer. Every hit so far was a string-keyed Dictionary or HashSet, which already compares ordinally, so a warning changed nothing; culture-sensitive sorts and casing are caught by CA1304, CA1311 and MA0011, which stay loud.
+dotnet_diagnostic.MA0002.severity = suggestion
+
+# '==' on strings is already an ordinal comparison in C#; string.Equals adds nothing unless a comparer is passed.
+dotnet_diagnostic.MA0006.severity = suggestion
+
+# Methods that could be static: true, but a style choice rather than a defect.
+dotnet_diagnostic.CA1822.severity = suggestion
+
+# The Candidate sorting struct implements IComparable only for Array.Sort; equality and comparison operators would never be used.
+dotnet_diagnostic.MA0096.severity = suggestion
+dotnet_diagnostic.MA0097.severity = suggestion
+
+# Overridable members called from attribute constructors; only a subclass overriding those members could be affected, and there are none.
+dotnet_diagnostic.MA0056.severity = suggestion
+
+# TODO comments are notes, not defects; as warnings they bury the ones that are.
+dotnet_diagnostic.MA0026.severity = suggestion
+
+# ── Silenced: guidance that doesn't apply here ───────────────────────────────────────────────
+
+# ConfigureAwait(false) only matters under a synchronisation context, and neither the console server nor MonoGame installs one.
+dotnet_diagnostic.MA0004.severity = none
+
+# The map parser's Integer and Float parsers are named for what they parse; the rule targets public library APIs.
+dotnet_diagnostic.CA1720.severity = none
+
+# ── Hidden allocations (ReflectionIT.ClrHeapAllocationAnalyzer) ──────────────────────────────
+# These flag every closure, delegate and boxing anywhere, but only the few loops that run every frame or tick care, and the analyzer can't tell them from startup, menu or tooling code. As warnings they buried the one real per-frame allocation (ConcurrentDictionary.Keys in interpolation) under sixty startup ones. As suggestions they still show in the editor when you're looking at a hot path; telemetry's allocation counters are the measurement that decides.
+
+dotnet_diagnostic.HAA0501.severity = none        # explicit new reference type
+dotnet_diagnostic.HAA0502.severity = none        # explicit new anonymous object
+
+dotnet_diagnostic.HAA0101.severity = suggestion  # params array allocation at the call site
+dotnet_diagnostic.HAA0102.severity = suggestion  # non-overridden virtual call on struct = boxing
+dotnet_diagnostic.HAA0201.severity = suggestion  # string concatenation allocation
+dotnet_diagnostic.HAA0202.severity = suggestion  # value type boxed for string concatenation
+dotnet_diagnostic.HAA0301.severity = suggestion  # closure capture -> display class allocation
+dotnet_diagnostic.HAA0302.severity = suggestion  # display class instantiation
+dotnet_diagnostic.HAA0303.severity = suggestion  # lambda -> delegate allocation
+dotnet_diagnostic.HAA0401.severity = suggestion  # enumerator allocation (interface-typed foreach)
+dotnet_diagnostic.HAA0601.severity = suggestion  # value type to object/interface = boxing
+dotnet_diagnostic.HAA0602.severity = suggestion  # delegate on struct instance = boxing
+dotnet_diagnostic.HAA0603.severity = suggestion  # delegate allocation from method group

@@ -1,0 +1,67 @@
+bin/*
+content/*
+# C# build artifacts
+.vs/
+.vscode/
+.VSCode/
+.VSCodeCounter/
+bin/
+obj/
+out/
+Content/
+
+# Rider & VS Code settings (optional)
+.vscode/
+.VSCode/
+.idea/
+
+# User-specific files
+*.user
+*.suo
+*.userprefs
+*.userosscache
+*.sln.docstates
+
+# NuGet packages
+*.nupkg
+*.snupkg
+packages/
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+# ASP.NET generated files
+wwwroot/lib/
+node_modules/
+bower_components/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# VS Code extensions or settings (optional)
+.vscode/*
+!.vscode/settings.json  # keep team settings if needed
+
+# Build result cache
+*.vspscc
+*.vssscc
+*.cache
+
+# Others (optional depending on your project)
+TestResults/
+*.coverage
+*.coveragexml
+*.pdb
+*.mdb
+*.sln
+PerfView*
+*.etl
+.fake
+
+# dotnet-trace and dotnet-gcdump output
+*.nettrace
+*.gcdump

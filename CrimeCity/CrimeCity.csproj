@@ -1,0 +1,99 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <RollForward>Major</RollForward>
+    <!-- Published as separate files, not one exe: updates are worked out file by file, so a code change only touches the game's own DLLs, where a single file would change whole with every build and every update would be a full download. -->
+    <PublishSingleFile>false</PublishSingleFile>
+    <!-- Only English resources, so the build doesn't carry translated error messages for a dozen languages. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The release script sets the real version; a build from the project is 0.0.0, which no release is older than. -->
+    <Version>0.0.0</Version>
+    <SelfContained>true</SelfContained>
+    <PublishTrimmed>false</PublishTrimmed>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <TieredCompilation>true</TieredCompilation>
+    <MonoGameNativePath>lib</MonoGameNativePath>
+    <nullable>enable</nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EmitCompilerGeneratedFiles>false</EmitCompilerGeneratedFiles>
+  </PropertyGroup>
+  <PropertyGroup>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Icon.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Remove="Icon.ico" />
+    <None Remove="Icon.bmp" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Icon.ico">
+      <LogicalName>Icon.ico</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Icon.bmp">
+      <LogicalName>Icon.bmp</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- Spear lives with the other C# games, beside DreamscapeRPG, rather than next to this repository. -->
+  <ItemGroup>
+    <Reference Include="GraphAudio.Core">
+      <HintPath>..\..\C# games\spear\lib\GraphAudio.Core.dll</HintPath>
+    </Reference>
+    <Reference Include="GraphAudio.Realtime">
+      <HintPath>..\..\C# games\spear\lib\GraphAudio.Realtime.dll</HintPath>
+    </Reference>
+    <Reference Include="GraphAudio.IO">
+      <HintPath>..\..\C# games\spear\lib\GraphAudio.IO.dll</HintPath>
+    </Reference>
+    <Reference Include="GraphAudio.Kit">
+      <HintPath>..\..\C# games\spear\lib\GraphAudio.Kit.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.*" />
+    <PackageReference Include="OpenTk" Version="4.9.4" />
+    <PackageReference Include="Prismatoid" Version="0.4.0" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CrimeCity.Shared\CrimeCity.Shared.csproj" />
+    <ProjectReference Include="..\..\C# games\spear\spear.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="TolkDotNet">
+      <HintPath>lib\TolkDotNet.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="lib\**" LinkBase="lib">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- The game finds these beside itself, so they go wherever it's built or published. -->
+    <Content Include="sounds\**;areas\**" Exclude="**\*.rar">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- Tidies a single-file publish by moving the loose native DLLs into lib. A multi-file publish keeps the runtime's own DLLs beside the exe, where the host looks for them, so this only runs for single-file. -->
+  <Target Name="OrganizeDlls" AfterTargets="Publish" Condition="'$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <NativeDlls Include="$(PublishDir)*.dll" Exclude="$(PublishDir)Risk*.dll;$(PublishDir)Spear*.dll" />
+      <NativeDlls Include="$(PublishDir)lib\*.dll" />
+    </ItemGroup>
+    <MakeDir Directories="$(PublishDir)lib" />
+    <Move SourceFiles="@(NativeDlls)" DestinationFolder="$(PublishDir)lib" OverwriteReadOnlyFiles="true" />
+  </Target>
+
+
+  <Target Name="RestoreDotnetTools" BeforeTargets="CollectPackageReferences">
+    <Message Text="Restoring dotnet tools (this might take a while depending on your internet speed and should only happen upon building your project for the first time, or after upgrading MonoGame, or clearing your nuget cache)" Importance="High" />
+    <Exec Command="dotnet tool restore" />
+  </Target>
+</Project>

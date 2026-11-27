@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <!-- turns the SDK's own CA performance/quality rules up from their quiet defaults -->
+    <AnalysisMode>Recommended</AnalysisMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.316" PrivateAssets="all" />
+    <PackageReference Include="ReflectionIT.ClrHeapAllocationAnalyzer" Version="3.2.4" PrivateAssets="all" />
+    <PackageReference Include="ErrorProne.NET.Structs" Version="0.6.1-beta.1" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

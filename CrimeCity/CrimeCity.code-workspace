@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": ".."
+		},
+		{
+			"name": "spear",
+			"path": "../../C# games/spear"
+		}
+	],
+	"settings": {
+		"dotnet.backgroundAnalysis.compilerDiagnosticsScope": "fullSolution"
+	}
+}
