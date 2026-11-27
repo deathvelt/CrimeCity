@@ -110,19 +110,22 @@ public sealed class ResumableDownloader(string partialDirectory, TimeSpan? stall
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stall.Token).ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
-        {
-            // The partial runs to or past the end of what the server has, so it isn't this file. The next attempt starts over.
-            TryDelete(partial);
-            TryDelete(validatorFile);
-            throw new HttpRequestException("The partial download didn't match the file on the server.", null, HttpStatusCode.RequestedRangeNotSatisfiable);
-        }
+            throw Untrusted(partial, validatorFile, "The partial download runs past the end of the file on the server.");
         response.EnsureSuccessStatusCode();
 
         bool resuming = response.StatusCode == HttpStatusCode.PartialContent;
-        if (resuming && response.Content.Headers.ContentRange?.From != have)
-            throw new HttpRequestException("The server resumed from a different place than asked.");
-        if (!resuming)
+        if (resuming)
+        {
+            if (response.Content.Headers.ContentRange?.From != have)
+                throw Untrusted(partial, validatorFile, "The server resumed from a different place than asked.");
+            // Checked here as well as asked for with If-Range, because not every server honours If-Range: GitHub's asset storage sends the rest of whatever it has now, whatever ETag it's given.
+            if (response.Headers.ETag?.ToString() != validator)
+                throw Untrusted(partial, validatorFile, "The file on the server changed since the partial download was saved.");
+        }
+        else
+        {
             have = 0;
+        }
         long? total = resuming ? response.Content.Headers.ContentRange?.Length : response.Content.Headers.ContentLength;
 
         // The ETag is written before any bytes, so every byte on disk has the validator it came with beside it.
@@ -167,13 +170,21 @@ public sealed class ResumableDownloader(string partialDirectory, TimeSpan? stall
     private static bool IsTransient(Exception ex) => ex switch
     {
         HttpRequestException { StatusCode: null } => true,
-        HttpRequestException { StatusCode: HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or HttpStatusCode.RequestedRangeNotSatisfiable } => true,
+        HttpRequestException { StatusCode: HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests } => true,
         HttpRequestException { StatusCode: { } status } => (int)status >= 500,
         IOException io => (io.HResult & 0xFFFF) is not (ErrorDiskFull or ErrorHandleDiskFull),
         // A stall: the linked token fired while the player's didn't, which the caller has already ruled out.
         OperationCanceledException => true,
         _ => false,
     };
+
+    /// <summary>Throws away a partial file whose bytes can't be trusted to belong to the file on the server, and gives the error that sends the next attempt to start it over.</summary>
+    private static IOException Untrusted(string partial, string validatorFile, string why)
+    {
+        TryDelete(partial);
+        TryDelete(validatorFile);
+        return new IOException(why);
+    }
 
     /// <summary>Velopack asks for each release file by a URL that's stable for that file, so a hash of it names the partial: the same file always resumes from the same place.</summary>
     private string PartialPathFor(string url)

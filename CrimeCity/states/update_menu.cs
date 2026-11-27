@@ -14,9 +14,6 @@ public sealed class UpdateMenu : State
 {
     private enum Item { Status, Check, Download, Pause, Resume, Cancel, Retry, Restart, Back }
 
-    /// <summary>A soft 440 Hz sine of 70 milliseconds, made with ffmpeg; docs/notes.md has the command. It's played at a pitch set by the progress rather than stored at every pitch.</summary>
-    private const string ProgressBeep = "UI/progress.ogg";
-
     /// <summary>The fewest milliseconds between beeps, so a fast download that moves several percent a frame doesn't buzz.</summary>
     private const long MinimumBeepGapMs = 120;
 
@@ -75,7 +72,7 @@ public sealed class UpdateMenu : State
         _lastBeep = Stopwatch.GetTimestamp();
         // Two to the power of the distance from halfway, in halves: 0.5 at none, 1 at half, 2 when done.
         float pitch = MathF.Pow(2f, (progress - 50) / 50f);
-        _audio.Play(ProgressBeep, SoundOptions.Plain with { Pitch = pitch });
+        _audio.Play(Tones.ProgressBeep(_audio), SoundOptions.Plain with { Pitch = pitch });
     }
 
     // The panel focuses the new list on its next update, which speaks the list and its first item, the status.
