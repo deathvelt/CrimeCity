@@ -1,5 +1,4 @@
 using CrimeCity.Classes;
-using CrimeCity.Ui;
 using CrimeCity.Updating;
 using Spear.AudioSystem.OpenAl;
 using Spear.UI;
@@ -7,12 +6,12 @@ using Spear.UI;
 namespace CrimeCity.States;
 
 /// <summary>
-/// The update screen: a list whose first item is the status, read live each time it's spoken, so arrowing onto it while downloading gives the current percentage, followed by what can be done now, such as pausing, resuming or cancelling.
-/// The download carries on when the screen is closed. When the updater moves to a new phase, the list is rebuilt with that phase's choices and announces the new status, which is why the updater's own announcements are dropped while it's open.
+/// The update screen: a list of what's known, with the status first, read live each time it's spoken, so arrowing onto it while downloading gives the current percentage; then a button for each thing that can be done now, such as pausing, resuming or cancelling, reached with Tab.
+/// The download carries on when the screen is closed. When the updater moves to a new phase, the buttons are rebuilt for it and the new status is said once, which is why the updater's own announcements are dropped while the screen is open.
 /// </summary>
 public sealed class UpdateMenu : State
 {
-    private enum Item { Status, Check, Download, Pause, Resume, Cancel, Retry, Restart, Back }
+    private enum Line { Status, Installed, Offered }
 
     /// <summary>The fewest milliseconds between beeps, so a fast download that moves several percent a frame doesn't buzz.</summary>
     private const long MinimumBeepGapMs = 120;
@@ -20,6 +19,7 @@ public sealed class UpdateMenu : State
     private readonly GameUpdater _updater;
     private readonly Action _onClosed;
     private readonly IInput _input = GameSystems.Provider.GetRequiredService<IInput>();
+    private readonly ITts _tts = GameSystems.Provider.GetRequiredService<ITts>();
     private readonly StateManager _stateManager = GameSystems.Provider.GetRequiredService<StateManager>();
     private readonly UiContext _ui = GameSystems.Provider.GetRequiredService<UiContext>();
     private readonly AudioEngine _audio = GameSystems.Provider.GetRequiredService<AudioEngine>();
@@ -54,7 +54,7 @@ public sealed class UpdateMenu : State
         {
         }
         if (_updater.Phase != _shownPhase)
-            Build();
+            Rebuild();
         BeepProgress();
     }
 
@@ -75,83 +75,82 @@ public sealed class UpdateMenu : State
         _audio.Play(Tones.ProgressBeep(_audio), SoundOptions.Plain with { Pitch = pitch });
     }
 
-    // The panel focuses the new list on its next update, which speaks the list and its first item, the status.
+    // The panel focuses the list on its next update, which speaks the list and its first line, the status.
     private void Build()
     {
         _shownPhase = _updater.Phase;
         // Opening the screen, or a download starting, doesn't beep for the progress already made; the next step does.
         _beepedAt = _updater.Progress;
         _panel.ClearWidgets();
-        _panel.AddWidget(new GameMenu<Item>(_ui, "Update", ItemsFor(_shownPhase), Choose, announceCount: false, format: Describe));
+        _panel.AddWidget(new Listbox<Line>(_ui, "Update", LinesFor(_shownPhase), announceCount: false, format: Describe));
+        foreach (var (name, action) in ButtonsFor(_shownPhase))
+            _panel.AddWidget(new Button(_ui, name) { OnClicked = _ => action() });
+        _panel.AddWidget(new Button(_ui, "Back") { OnClicked = _ => Close() });
     }
 
-    private Item[] ItemsFor(UpdatePhase phase) => phase switch
+    /// <summary>
+    /// Rebuilds for a new phase, keeping focus where it was. On the list, the panel refocuses it and it announces the new status itself. On a button, the status is said and focus returns to the button in the same place, which for Pause is Resume and the other way round; there being fewer buttons now, it moves to the last.
+    /// </summary>
+    private void Rebuild()
     {
-        UpdatePhase.Idle or UpdatePhase.UpToDate => [Item.Status, Item.Check, Item.Back],
-        UpdatePhase.Available => [Item.Status, Item.Download, Item.Back],
-        UpdatePhase.Downloading => [Item.Status, Item.Pause, Item.Cancel, Item.Back],
-        UpdatePhase.Paused => [Item.Status, Item.Resume, Item.Cancel, Item.Back],
-        UpdatePhase.Ready => [Item.Status, Item.Restart, Item.Back],
-        // A failed check offers another check; a failed download offers to carry on from where it stopped.
-        UpdatePhase.Failed when _updater.AvailableVersion is null => [Item.Status, Item.Check, Item.Back],
-        UpdatePhase.Failed => [Item.Status, Item.Retry, Item.Cancel, Item.Back],
-        _ => [Item.Status, Item.Back],
-    };
-
-    private string Describe(Item item) => item switch
-    {
-        Item.Status => StatusText(),
-        Item.Check => "Check for updates",
-        Item.Download => "Download",
-        Item.Pause => "Pause",
-        Item.Resume => "Resume",
-        Item.Cancel => "Cancel download",
-        Item.Retry => "Retry download",
-        Item.Restart => "Restart and update now",
-        _ => "Back",
-    };
-
-    private string StatusText()
-    {
-        string current = _updater.CurrentVersion, next = _updater.AvailableVersion ?? "";
-        return _updater.Phase switch
-        {
-            UpdatePhase.NotInstalled => "This copy can't update itself. Updates come to copies installed or unzipped from a release.",
-            UpdatePhase.Idle => $"You have version {current}.",
-            UpdatePhase.Checking => "Checking for updates.",
-            UpdatePhase.UpToDate => $"Up to date, at version {current}.",
-            UpdatePhase.Available => $"Version {next} is available. You have {current}.",
-            UpdatePhase.Downloading => $"Downloading version {next}, {_updater.Progress} percent.",
-            UpdatePhase.Paused => $"Download of version {next} paused at {_updater.Progress} percent.",
-            UpdatePhase.Ready => $"Version {next} is downloaded and ready.",
-            _ => _updater.Failure ?? "The update failed.",
-        };
+        int focused = FocusedIndex();
+        Build();
+        if (focused <= 0)
+            return;
+        _tts.Speak(StatusText());
+        _panel.MoveWidgetCursor(Math.Min(focused, _panel.Widgets.Count - 1), exactly: true);
     }
 
-    private void Choose(Item item)
+    private int FocusedIndex()
     {
-        switch (item)
+        for (int i = 0; i < _panel.Widgets.Count; i++)
         {
-            case Item.Check:
-                _updater.CheckForUpdates();
-                break;
-            case Item.Download or Item.Resume or Item.Retry:
-                _updater.StartDownload();
-                break;
-            case Item.Pause:
-                _updater.Pause();
-                break;
-            case Item.Cancel:
-                _updater.Cancel();
-                break;
-            case Item.Restart:
-                _updater.RestartToUpdate();
-                break;
-            case Item.Back:
-                Close();
-                break;
+            if (ReferenceEquals(_panel.Widgets[i], _panel.CurrentWidget))
+                return i;
         }
+        return -1;
     }
+
+    private Line[] LinesFor(UpdatePhase phase) => phase switch
+    {
+        UpdatePhase.NotInstalled => [Line.Status],
+        _ when _updater.AvailableVersion is not null => [Line.Status, Line.Installed, Line.Offered],
+        _ => [Line.Status, Line.Installed],
+    };
+
+    private string Describe(Line line) => line switch
+    {
+        Line.Status => StatusText(),
+        Line.Installed => $"Installed version {_updater.CurrentVersion}",
+        _ => $"New version {_updater.AvailableVersion}",
+    };
+
+    private string StatusText() => _updater.Phase switch
+    {
+        UpdatePhase.NotInstalled => "This copy can't update itself. Updates come to copies installed or unzipped from a release.",
+        UpdatePhase.Idle => "Not checked for updates yet.",
+        UpdatePhase.Checking => "Checking for updates.",
+        UpdatePhase.UpToDate => "Up to date.",
+        UpdatePhase.Available => $"Version {_updater.AvailableVersion} is available.",
+        UpdatePhase.Downloading => $"Downloading, {_updater.Progress} percent.",
+        UpdatePhase.Paused => $"Paused at {_updater.Progress} percent.",
+        UpdatePhase.Ready => $"Version {_updater.AvailableVersion} is downloaded and ready to install.",
+        _ => _updater.Failure ?? "The update failed.",
+    };
+
+    /// <summary>The buttons for what can be done in this phase, before Back, which every phase has.</summary>
+    private (string Name, Action Action)[] ButtonsFor(UpdatePhase phase) => phase switch
+    {
+        UpdatePhase.Idle or UpdatePhase.UpToDate => [("Check for updates", () => _updater.CheckForUpdates())],
+        UpdatePhase.Available => [("Download", _updater.StartDownload)],
+        UpdatePhase.Downloading => [("Pause", _updater.Pause), ("Cancel download", _updater.Cancel)],
+        UpdatePhase.Paused => [("Resume", _updater.StartDownload), ("Cancel download", _updater.Cancel)],
+        UpdatePhase.Ready => [("Restart and update now", _updater.RestartToUpdate)],
+        // A failed check offers another check; a failed download offers to carry on from where it stopped.
+        UpdatePhase.Failed when _updater.AvailableVersion is null => [("Check for updates", () => _updater.CheckForUpdates())],
+        UpdatePhase.Failed => [("Retry download", _updater.StartDownload), ("Cancel download", _updater.Cancel)],
+        _ => [],
+    };
 
     private void Close()
     {
